@@ -1,0 +1,203 @@
+// dotpath — your link page, minted. FA2 NFT (TZIP-12) where each token is
+// a profile: a handle, a bio, a list of links, and a dot-mark (data-URI SVG,
+// generated client-side from the handle and stored on-chain at mint).
+// Profiles are transferable — a page is property, like a domain.
+// jsLIGO (LIGO >= 1.x). Template-grade: readable over gas-golfed.
+
+type token_id = nat;
+
+// name/bio/links are UTF-8 bytes, not michelson strings: string rejects
+// anything outside printable ASCII (no emoji, no em dash). The handle stays
+// a string — its ASCII-only constraint is enforced by the protocol for free.
+type profile = {
+  handle: string,                  // immutable, unique, the /you in the URL
+  name: bytes,
+  bio: bytes,
+  links: list<[bytes, bytes]>,     // [label, url], utf-8
+  art: bytes,                      // data:image/svg+xml;utf8,... dot mark
+};
+
+type token_metadata_entry = { token_id: nat, token_info: map<string, bytes> };
+
+// FA2 operator key: [owner, [operator, token_id]]
+type operator_key = [address, [address, token_id]];
+
+type storage = {
+  admin: address,
+  next_id: token_id,
+  ledger: big_map<token_id, address>,
+  handles: big_map<string, token_id>,
+  profiles: big_map<token_id, profile>,
+  operators: big_map<operator_key, unit>,
+  token_metadata: big_map<token_id, token_metadata_entry>,
+  metadata: big_map<string, bytes>,          // contract metadata (TZIP-16)
+};
+
+type ret = [list<operation>, storage];
+
+// ---------- helpers ----------
+
+const owner_of = (s: storage, id: token_id): address =>
+  match(Big_map.find_opt(id, s.ledger)) {
+    when (Some(a)): a;
+    when (None()): failwith("FA2_TOKEN_UNDEFINED")
+  };
+
+const profile_of = (s: storage, id: token_id): profile =>
+  match(Big_map.find_opt(id, s.profiles)) {
+    when (Some(p)): p;
+    when (None()): failwith("NO_PROFILE")
+  };
+
+// Raw UTF-8 bytes of a string. PACK of a string is 0x05 0x01 + 4-byte
+// length + contents, so the contents start at offset 6.
+const str_bytes = (v: string): bytes => {
+  const n = String.length(v);
+  if (n == 0n) return bytes``;
+  return Bytes.sub(6n, n, Bytes.pack(v));
+};
+
+// TZIP-21 token_info for a profile. Rebuilt on every profile update so
+// indexers (tzkt) stay fresh without an off-chain view.
+const meta_entry = (id: token_id, p: profile): token_metadata_entry => {
+  const info: map<string, bytes> = Map.literal(list([
+    ["name", Bytes.concat(bytes`40` /* "@" */, str_bytes(p.handle))],
+    ["description", p.bio],
+    ["decimals", bytes`30` /* "0" */],
+    ["isBooleanAmount", bytes`74727565` /* "true" */],
+    ["artifactUri", p.art],
+    ["thumbnailUri", p.art],
+  ]));
+  return { token_id: id, token_info: info };
+};
+
+// ---------- mint: claim a handle, receive the page as an NFT ----------
+
+@entry
+const mint = (
+  p: { handle: string, name: bytes, bio: bytes,
+       links: list<[bytes, bytes]>, art: bytes },
+  s: storage
+): ret => {
+  const who = Tezos.get_sender();
+  const len = String.length(p.handle);
+  if (len < 1n) failwith("HANDLE_EMPTY");
+  if (len > 24n) failwith("HANDLE_TOO_LONG");
+  // charset/lowercase is enforced client-side; the chain only guarantees
+  // uniqueness and length (see NOTES.md)
+  if (Big_map.mem(p.handle, s.handles)) failwith("HANDLE_TAKEN");
+
+  const id = s.next_id;
+  const prof: profile =
+    { handle: p.handle, name: p.name, bio: p.bio, links: p.links, art: p.art };
+
+  return [list([]), {
+    ...s,
+    next_id: id + 1n,
+    ledger: Big_map.add(id, who, s.ledger),
+    handles: Big_map.add(p.handle, id, s.handles),
+    profiles: Big_map.add(id, prof, s.profiles),
+    token_metadata: Big_map.add(id, meta_entry(id, prof), s.token_metadata),
+  }];
+};
+
+// ---------- update: the owner curates the page; the mark is forever ----------
+
+@entry
+const update_profile = (
+  p: { token_id: token_id, name: bytes, bio: bytes,
+       links: list<[bytes, bytes]> },
+  s: storage
+): ret => {
+  if (Tezos.get_sender() != owner_of(s, p.token_id)) failwith("NOT_OWNER");
+  const prof = profile_of(s, p.token_id);
+  const updated = { ...prof, name: p.name, bio: p.bio, links: p.links };
+  return [list([]), {
+    ...s,
+    profiles: Big_map.update(p.token_id, Some(updated), s.profiles),
+    token_metadata:
+      Big_map.update(p.token_id, Some(meta_entry(p.token_id, updated)), s.token_metadata),
+  }];
+};
+
+// ---------- FA2 surface (transferable, with operators) ----------
+
+type transfer_dest = { to_: address, token_id: token_id, amount: nat };
+type transfer_item = { from_: address, txs: list<transfer_dest> };
+
+const can_spend = (s: storage, owner: address, spender: address, id: token_id): bool =>
+  owner == spender || Big_map.mem([owner, [spender, id]], s.operators);
+
+@entry
+const transfer = (ts: list<transfer_item>, s: storage): ret => {
+  const spender = Tezos.get_sender();
+  let ledger = s.ledger;
+  for (const t of ts) {
+    for (const d of t.txs) {
+      if (d.amount != 1n) failwith("FA2_INSUFFICIENT_BALANCE");
+      const owner = match(Big_map.find_opt(d.token_id, ledger)) {
+        when (Some(a)): a;
+        when (None()): failwith("FA2_TOKEN_UNDEFINED")
+      };
+      if (owner != t.from_) failwith("FA2_INSUFFICIENT_BALANCE");
+      if (!can_spend(s, owner, spender, d.token_id)) failwith("FA2_NOT_OPERATOR");
+      ledger = Big_map.update(d.token_id, Some(d.to_), ledger);
+    }
+  };
+  return [list([]), { ...s, ledger }];
+};
+
+type operator_param = { owner: address, operator: address, token_id: token_id };
+type operator_update =
+  | ["Add_operator", operator_param]
+  | ["Remove_operator", operator_param];
+
+@entry
+const update_operators = (ops: list<operator_update>, s: storage): ret => {
+  const who = Tezos.get_sender();
+  let operators = s.operators;
+  for (const u of ops) {
+    match(u) {
+      when (Add_operator(p)): do {
+        if (p.owner != who) failwith("FA2_NOT_OWNER");
+        operators = Big_map.add([p.owner, [p.operator, p.token_id]], unit, operators);
+      };
+      when (Remove_operator(p)): do {
+        if (p.owner != who) failwith("FA2_NOT_OWNER");
+        operators = Big_map.remove([p.owner, [p.operator, p.token_id]], operators);
+      }
+    }
+  };
+  return [list([]), { ...s, operators }];
+};
+
+type balance_request = { owner: address, token_id: token_id };
+type balance_response = { request: balance_request, balance: nat };
+
+@entry
+const balance_of = (
+  p: { requests: list<balance_request>, callback: contract<list<balance_response>> },
+  s: storage
+): ret => {
+  const respond = (r: balance_request): balance_response => {
+    const bal = match(Big_map.find_opt(r.token_id, s.ledger)) {
+      when (Some(a)): a == r.owner ? 1n : 0n;
+      when (None()): failwith("FA2_TOKEN_UNDEFINED")
+    };
+    return { request: r, balance: bal };
+  };
+  const responses = List.map(respond, p.requests);
+  return [list([Tezos.transaction(responses, 0mutez, p.callback)]), s];
+};
+
+// ---------- views ----------
+
+@view
+const resolve = (handle: string, s: storage): option<token_id> =>
+  Big_map.find_opt(handle, s.handles);
+
+@view
+const get_profile = (id: token_id, s: storage): profile => profile_of(s, id);
+
+@view
+const owner_of_token = (id: token_id, s: storage): address => owner_of(s, id);
