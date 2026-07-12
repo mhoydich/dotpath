@@ -1,8 +1,8 @@
 // dotpath — hash-routed, no framework. Three views:
-//   #/            landing: claim a handle + directory of walked paths
-//   #/<handle>    a public path page (anyone, no wallet)
-//   #/me          your paths: mint new, edit what you own (wallet = login)
-import { markSvg, WARM, GREEN } from "./dots.js";
+//   #/            landing: claim a handle + directory of claimed pages
+//   #/<handle>    a public page (anyone, no wallet)
+//   #/me          your pages: mint new, edit what you own (wallet = login)
+import { seedFor, nounUrl } from "./nouns.js";
 import {
   HANDLE_RE, handleAvailable, fetchDirectory, fetchProfile, fetchOwned,
   tzktContractUrl, shortAddr, CONTRACT, NETWORK,
@@ -10,18 +10,25 @@ import {
 
 const app = document.getElementById("app");
 const state = { address: null, wallet: null };
-const ROW_COLORS = ["#d98a2b", "#7d8c3f", "#c65f1e", "#a9b872", "#eab648", "#55702c", "#a4441a"];
+
+// the Warhol pop grid — link rows and card accents cycle through it
+const WARHOL = ["#ff69b4", "#ffeb3b", "#1e90ff", "#ff6b35", "#b026ff", "#00e5ff",
+  "#ff2d7b", "#ffd700", "#008080", "#cc5533", "#e8a317", "#c4a35a"];
 
 const esc = (s = "") => s.replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = (u = "") => (/^https?:\/\//i.test(u.trim()) ? u.trim() : null);
+
+const nounImg = (handle, alt = "") => {
+  const seed = seedFor(handle);
+  return `<img class="noun" src="${nounUrl(seed)}" alt="${esc(alt || `Noun ${seed}`)}" loading="lazy"/>`;
+};
 
 async function loadWallet() {
   if (!state.wallet) state.wallet = await import("./wallet.js");
   return state.wallet;
 }
 
-// resume a Beacon session without paying the bundle cost otherwise
 async function tryResume() {
   if (!Object.keys(localStorage).some((k) => k.startsWith("beacon:"))) return;
   try {
@@ -39,34 +46,49 @@ async function doConnect() {
 
 // ---------- shared chrome ----------
 
-const logoSvg = `<svg width="30" height="30" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#2e2210"/><circle cx="32" cy="32" r="5" fill="#c65f1e"/><g fill="#eab648"><circle cx="32" cy="18" r="3.4"/><circle cx="42" cy="22" r="3.4"/><circle cx="46" cy="32" r="3.4"/><circle cx="42" cy="42" r="3.4"/><circle cx="32" cy="46" r="3.4"/><circle cx="22" cy="42" r="3.4"/><circle cx="18" cy="32" r="3.4"/><circle cx="22" cy="22" r="3.4"/></g><g fill="#7d8c3f"><circle cx="32" cy="7" r="2.6"/><circle cx="49.7" cy="14.3" r="2.6"/><circle cx="57" cy="32" r="2.6"/><circle cx="49.7" cy="49.7" r="2.6"/><circle cx="32" cy="57" r="2.6"/><circle cx="14.3" cy="49.7" r="2.6"/><circle cx="7" cy="32" r="2.6"/><circle cx="14.3" cy="14.3" r="2.6"/></g></svg>`;
+// classic noggles, rect-built on the pixel grid
+const noggles = `<svg width="34" height="14" viewBox="0 0 170 60" shape-rendering="crispEdges" aria-hidden="true">
+  <g fill="#ff2d7b"><rect x="20" y="0" width="60" height="10"/><rect x="100" y="0" width="60" height="10"/>
+  <rect x="20" y="50" width="60" height="10"/><rect x="100" y="50" width="60" height="10"/>
+  <rect x="20" y="10" width="10" height="40"/><rect x="90" y="10" width="10" height="40"/>
+  <rect x="80" y="20" width="20" height="10"/><rect x="0" y="20" width="20" height="10"/><rect x="0" y="30" width="10" height="20"/>
+  <rect x="150" y="10" width="10" height="40"/><rect x="100" y="10" width="10" height="40"/></g>
+  <g fill="#fff"><rect x="30" y="10" width="30" height="40"/><rect x="110" y="10" width="30" height="40"/></g>
+  <g fill="#0d0d1a"><rect x="60" y="10" width="30" height="40" fill="#000"/><rect x="140" y="10" width="10" height="40" fill="#000"/></g>
+</svg>`;
 
 function headerHtml() {
   const who = state.address
-    ? `<a class="addr-chip" href="#/me" title="your paths">${shortAddr(state.address)}</a>`
+    ? `<a class="addr-chip" href="#/me" title="your pages">${shortAddr(state.address)}</a>`
     : `<button class="btn btn-ghost btn-small" data-act="connect">connect wallet</button>`;
-  return `<header class="wrap">
-    <a class="logo" href="#/">${logoSvg} dotpath</a>
+  return `<div class="topline"></div><header class="wrap">
+    <a class="logo" href="#/">${noggles} dotpath</a>
     <nav>
       <a href="#/">directory</a>
-      <a href="#/me">my paths</a>
+      <a href="#/me">my pages</a>
       ${who}
     </nav>
   </header>`;
 }
 
+const pixDivider = () => `<div class="pix-divider">${
+  WARHOL.slice(0, 9).map((c) => `<span style="background:${c}"></span>`).join("")
+}</div>`;
+
 function footerHtml() {
   return `<footer class="wrap">
-    <div>every page is a painting; every painting is a token.</div>
+    <div>every page is a Noun; every Noun is a token.</div>
     <div class="row">a <a href="https://pointcast.xyz" target="_blank" rel="noopener">PointCast</a> product
       · on the shelf at <a href="https://pointcast.xyz/dotpath" target="_blank" rel="noopener">/dotpath</a>
-      · <strong>CC0</strong> · El Segundo</div>
+      · <strong>CC0</strong></div>
     <div class="row mono">
       <a href="${tzktContractUrl()}" target="_blank" rel="noopener">${CONTRACT}</a>
       · ${NETWORK}${NETWORK !== "mainnet"
         ? ` · <a href="https://faucet.shadownet.teztnets.com" target="_blank" rel="noopener">free testnet tez</a>` : ""}
       · <a href="https://github.com/mhoydich/dotpath" target="_blank" rel="noopener">repo</a>
     </div>
+    <div><span class="location-tag">33.9192 N / 118.4165 W — EL SEGUNDO, CA</span></div>
+    <div class="signature">Michael Hoydich — El Segundo, 2026</div>
   </footer>`;
 }
 
@@ -81,9 +103,10 @@ async function renderHome() {
   <main class="wrap">
     <section class="hero">
       <div>
-        <h1>your links,<br/><span class="warm">minted.</span></h1>
+        <div class="kicker">LINKS · MINTED · TEZOS</div>
+        <h1>your links,<br/>minted.</h1>
         <p class="lede">dotpath is a link-in-bio page that lives on Tezos. Claim a handle,
-        get a one-of-one dot mark painted from it, and own the page itself —
+        a real on-chain Noun answers for it, and you own the page itself —
         an NFT you can update forever, carry between wallets, or pass on.</p>
         <div class="claim">
           <div class="handlefield"><span class="at">@</span><input id="claim-handle"
@@ -92,50 +115,53 @@ async function renderHome() {
           <div class="claim-status" id="claim-status">lowercase letters, numbers, dashes — up to 24</div>
         </div>
       </div>
-      <div class="hero-mark"><div id="hero-mark">${markSvg("dotpath")}</div>
-        <div class="cap" id="hero-cap">the mark of @dotpath — type a handle to paint yours</div>
+      <div class="hero-noun"><div id="hero-noun">${nounImg("dotpath")}</div>
+        <div class="cap" id="hero-cap"><b>noun ${seedFor("dotpath")}</b> answers for @dotpath — type a handle to meet yours</div>
       </div>
     </section>
 
-    <div class="path-divider"></div>
+    ${pixDivider()}
 
     <section>
-      <h2 class="sect-title">how the path works</h2>
+      <h2 class="sect-title">how it works</h2>
       <div class="cards3">
-        <div class="how" style="--c:#d98a2b"><span class="num">1</span>
+        <div class="how"><span class="num" style="--c:#00e5ff">1</span>
           <h3>claim</h3><p>Your wallet is your login — no email, no password.
           Pick a handle; if nobody holds it, it's yours.</p></div>
-        <div class="how" style="--c:#7d8c3f"><span class="num">2</span>
-          <h3>paint</h3><p>The handle itself seeds your dot mark — a sun of
-          painted rings, minted on-chain with the page. Same handle, same mark, forever.</p></div>
-        <div class="how" style="--c:#c65f1e"><span class="num">3</span>
+        <div class="how"><span class="num" style="--c:#ffd700">2</span>
+          <h3>meet your noun</h3><p>The handle deterministically picks one of 1,200 real
+          on-chain Nouns — same pool as PointCast's Visit Nouns. Same handle,
+          same Noun, forever, minted with the page.</p></div>
+        <div class="how"><span class="num" style="--c:#ff2d7b">3</span>
           <h3>own</h3><p>The page is an FA2 token in your wallet. Edit your
-          links any time, or transfer the whole page like property.</p></div>
+          links any time, or transfer the whole page like property. CC0 to the bone.</p></div>
       </div>
     </section>
 
-    <div class="path-divider"></div>
+    ${pixDivider()}
 
     <section>
-      <h2 class="sect-title">paths already walked</h2>
+      <h2 class="sect-title">pages already claimed</h2>
       <div class="dirgrid" id="dir"><div class="dir-empty">reading the chain…</div></div>
     </section>
   </main>
   ${footerHtml()}`;
   wireHeader();
 
-  // live mark preview + availability check
+  // live noun preview + availability check
   const input = app.querySelector("#claim-handle");
   const status = app.querySelector("#claim-status");
   const go = app.querySelector("#claim-go");
-  const mark = app.querySelector("#hero-mark");
+  const noun = app.querySelector("#hero-noun");
   const cap = app.querySelector("#hero-cap");
   let timer, lastCheck = "";
   input.addEventListener("input", () => {
     const h = input.value.trim().toLowerCase();
     input.value = h;
-    mark.innerHTML = markSvg(h || "dotpath");
-    cap.textContent = h ? `the mark of @${h}` : "the mark of @dotpath — type a handle to paint yours";
+    noun.innerHTML = nounImg(h || "dotpath");
+    cap.innerHTML = h
+      ? `<b>noun ${seedFor(h)}</b> answers for @${esc(h)}`
+      : `<b>noun ${seedFor("dotpath")}</b> answers for @dotpath — type a handle to meet yours`;
     go.disabled = true;
     clearTimeout(timer);
     if (!h) { status.textContent = "lowercase letters, numbers, dashes — up to 24"; status.className = "claim-status"; return; }
@@ -146,7 +172,7 @@ async function renderHome() {
       const free = await handleAvailable(h).catch(() => null);
       if (input.value !== lastCheck) return;
       if (free === null) { status.textContent = "indexer unreachable — try again"; status.className = "claim-status bad"; }
-      else if (free) { status.textContent = `@${h} is unclaimed — walk it`; status.className = "claim-status ok"; go.disabled = false; }
+      else if (free) { status.textContent = `@${h} is unclaimed — it's yours`; status.className = "claim-status ok"; go.disabled = false; }
       else { status.innerHTML = `@${esc(h)} is taken — <a href="#/${esc(h)}">see the page</a>`; status.className = "claim-status bad"; }
     }, 350);
   });
@@ -160,10 +186,11 @@ async function renderHome() {
   try {
     const rows = await fetchDirectory(24);
     dir.innerHTML = rows.length
-      ? rows.map((p) => `<a class="dircard" href="#/${esc(p.handle)}">${markSvg(p.handle)}
+      ? rows.map((p, i) => `<a class="dircard" href="#/${esc(p.handle)}" style="--c:${WARHOL[i % WARHOL.length]}">
+          ${nounImg(p.handle, `@${p.handle}`)}
           <div class="meta"><div class="h">@${esc(p.handle)}</div>
           <div class="n">${esc(p.name || "")}</div></div></a>`).join("")
-      : `<div class="dir-empty">no paths walked yet — be the first.</div>`;
+      : `<div class="dir-empty">no pages claimed yet — be the first.</div>`;
   } catch {
     dir.innerHTML = `<div class="dir-empty">couldn't reach the indexer.</div>`;
   }
@@ -179,9 +206,10 @@ async function renderProfile(handle) {
   let p = null;
   try { p = await fetchProfile(handle); } catch { /* fall through to unclaimed */ }
   if (!p) {
-    box.innerHTML = `<div class="mark">${markSvg(handle)}</div>
+    box.innerHTML = `<div class="mark">${nounImg(handle)}</div>
       <h1>@${esc(handle)}</h1>
-      <p class="pbio">This path is unclaimed. The mark above is waiting for whoever walks it first.</p>
+      <p class="pbio">This page is unclaimed. Noun ${seedFor(handle)} is holding the spot
+      for whoever claims it first.</p>
       <div style="margin-top:28px"><a class="btn btn-primary" href="#/me" id="claim-this">claim @${esc(handle)}</a></div>`;
     box.querySelector("#claim-this").addEventListener("click", () =>
       sessionStorage.setItem("dotpath:pending", handle));
@@ -191,21 +219,21 @@ async function renderProfile(handle) {
   const links = p.links.map(([label, url], i) => {
     const u = safeUrl(url);
     if (!u) return "";
-    return `<a class="linkpill" style="--c:${ROW_COLORS[i % ROW_COLORS.length]}" href="${esc(u)}"
-      target="_blank" rel="noopener"><span class="dot"></span>${esc(label || u)}<span class="arrow">→</span></a>`;
+    return `<a class="linkpill" style="--c:${WARHOL[i % WARHOL.length]}" href="${esc(u)}"
+      target="_blank" rel="noopener">${esc(label || u)}<span class="arrow">-&gt;</span></a>`;
   }).join("");
 
-  box.innerHTML = `<div class="mark">${markSvg(p.handle)}</div>
+  box.innerHTML = `<div class="mark">${nounImg(p.handle, `@${p.handle}`)}</div>
     <h1>@${esc(p.handle)}</h1>
     ${p.name ? `<div class="pname">${esc(p.name)}</div>` : ""}
     ${p.bio ? `<p class="pbio">${esc(p.bio)}</p>` : ""}
-    <div class="linkstack">${links || `<p class="pbio">no links yet — just the mark.</p>`}</div>
+    <div class="linkstack">${links || `<p class="pbio">no links yet — just the Noun.</p>`}</div>
     <div class="pmeta">
-      <span>token #${p.tokenId}</span>·
-      ${p.owner ? `<span>walked by <a href="https://shadownet.tzkt.io/${p.owner}" target="_blank" rel="noopener">${shortAddr(p.owner)}</a></span>·` : ""}
+      <span class="tid">token #${p.tokenId}</span>·<span>noun ${seedFor(p.handle)}</span>·
+      ${p.owner ? `<span>held by <a href="https://shadownet.tzkt.io/${p.owner}" target="_blank" rel="noopener">${shortAddr(p.owner)}</a></span>·` : ""}
       <button class="btn btn-ghost btn-small" id="share">copy link</button>
     </div>
-    <div style="margin-top:36px"><a class="btn btn-ghost" href="#/">walk your own path</a></div>`;
+    <div style="margin-top:36px"><a class="btn btn-ghost" href="#/">claim your own page</a></div>`;
 
   box.querySelector("#share").addEventListener("click", (e) => {
     navigator.clipboard.writeText(location.href);
@@ -229,7 +257,7 @@ function textToLinks(text) {
 function editPanel(p) {
   return `<div class="panel" data-token="${p.tokenId}">
     <div class="editgrid">
-      <div class="thumb">${markSvg(p.handle)}<div class="h">@${esc(p.handle)}</div></div>
+      <div class="thumb">${nounImg(p.handle, `@${p.handle}`)}<div class="h">@${esc(p.handle)}</div></div>
       <div>
         <div class="field"><label>name</label><input data-f="name" value="${esc(p.name)}" maxlength="60"/></div>
         <div class="field"><label>bio</label><textarea data-f="bio" rows="2" maxlength="280">${esc(p.bio)}</textarea></div>
@@ -250,7 +278,7 @@ async function renderMe() {
   if (!state.address) {
     app.innerHTML = `${headerHtml()}<main class="wrap"><div class="panel connect-card">
       <h2>your wallet is your login</h2>
-      <p>Connect to mint a new path or edit the pages you own.<br/>No account, no password — the chain remembers.</p>
+      <p>Connect to mint a new page or edit the ones you own.<br/>No account, no password — the chain remembers.</p>
       <button class="btn btn-primary" data-act="connect2">connect wallet</button>
     </div></main>${footerHtml()}`;
     wireHeader();
@@ -262,10 +290,10 @@ async function renderMe() {
   app.innerHTML = `${headerHtml()}
   <main class="wrap">
     <section class="panel">
-      <h2>mint a new path</h2>
-      <div class="sub">pick a handle — the mark paints itself from it, and both mint together as your page.</div>
+      <h2>mint a new page</h2>
+      <div class="sub">pick a handle — its Noun answers the door, and both mint together as your page.</div>
       <div class="editgrid">
-        <div class="thumb"><div id="mint-mark">${markSvg(pending || "dotpath")}</div>
+        <div class="thumb"><div id="mint-noun">${nounImg(pending || "dotpath")}</div>
           <div class="h" id="mint-cap">@${esc(pending || "…")}</div></div>
         <div>
           <div class="field"><label>handle</label><input id="m-handle" value="${esc(pending)}"
@@ -277,14 +305,14 @@ async function renderMe() {
             <textarea id="m-links" rows="4" spellcheck="false" placeholder="my site | https://example.com"></textarea>
             <div class="hint">label | https://url</div></div>
           <div class="formfoot">
-            <button class="btn btn-primary" id="m-go">mint my path</button>
+            <button class="btn btn-primary" id="m-go">mint my page</button>
             <span class="status" id="m-status"></span>
           </div>
         </div>
       </div>
     </section>
 
-    <h2 class="sect-title">paths you hold</h2>
+    <h2 class="sect-title">pages you hold</h2>
     <div id="owned"><div class="dir-empty">reading your wallet…</div></div>
 
     <div style="margin:26px 0 40px"><button class="btn btn-ghost btn-small" data-act="disconnect">disconnect</button></div>
@@ -303,7 +331,7 @@ async function renderMe() {
   // --- mint form ---
   const mh = app.querySelector("#m-handle");
   const avail = app.querySelector("#m-avail");
-  const mmark = app.querySelector("#mint-mark");
+  const mnoun = app.querySelector("#mint-noun");
   const mcap = app.querySelector("#mint-cap");
   const mstatus = app.querySelector("#m-status");
   const mgo = app.querySelector("#m-go");
@@ -311,14 +339,14 @@ async function renderMe() {
   const checkHandle = () => {
     const h = mh.value.trim().toLowerCase();
     mh.value = h;
-    mmark.innerHTML = markSvg(h || "dotpath");
-    mcap.textContent = `@${h || "…"}`;
+    mnoun.innerHTML = nounImg(h || "dotpath");
+    mcap.textContent = h ? `@${h} · noun ${seedFor(h)}` : "@…";
     clearTimeout(timer);
     if (!h || !HANDLE_RE.test(h)) { avail.textContent = "lowercase letters, numbers, dashes"; return; }
     timer = setTimeout(async () => {
       const free = await handleAvailable(h).catch(() => null);
       avail.textContent = free === null ? "indexer unreachable"
-        : free ? `@${h} is unclaimed` : `@${h} is already walked`;
+        : free ? `@${h} is unclaimed` : `@${h} is already claimed`;
     }, 350);
   };
   mh.addEventListener("input", checkHandle);
@@ -352,7 +380,7 @@ async function renderMe() {
     }
   });
 
-  // --- owned paths ---
+  // --- owned pages ---
   const ownedBox = app.querySelector("#owned");
   try {
     const owned = await fetchOwned(state.address);

@@ -4,7 +4,7 @@
 import { TezosToolkit } from "@taquito/taquito";
 import { InMemorySigner } from "@taquito/signer";
 import { stringToBytes } from "@taquito/utils";
-import { markDataUri } from "../src/dots.js";
+import { seedFor, nounDataUri } from "../src/nouns.js";
 import "dotenv/config";
 
 const CONTRACT = process.env.VITE_CONTRACT;
@@ -20,8 +20,9 @@ const Tezos = new TezosToolkit(process.env.RPC || "https://rpc.shadownet.teztnet
 Tezos.setSignerProvider(await InMemorySigner.fromSecretKey(process.env.ADMIN_KEY));
 
 const c = await Tezos.contract.at(CONTRACT);
-const art = stringToBytes(markDataUri(handle));
-console.log(`Minting @${handle} (art ${art.length / 2} bytes)…`);
+const seed = seedFor(handle);
+const art = stringToBytes(await nounDataUri(seed));
+console.log(`Minting @${handle} (noun ${seed}, art ${art.length / 2} bytes)…`);
 const op = await c.methodsObject.mint({
   handle,
   name: stringToBytes(name),

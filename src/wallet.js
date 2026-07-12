@@ -4,7 +4,7 @@
 import { TezosToolkit } from "@taquito/taquito";
 import { BeaconWallet } from "@taquito/beacon-wallet";
 import { NetworkType } from "@airgap/beacon-sdk";
-import { markDataUri } from "./dots.js";
+import { seedFor, nounDataUri, nounUrl } from "./nouns.js";
 
 const NETWORK = import.meta.env.VITE_NETWORK || "shadownet";
 const RPC = import.meta.env.VITE_RPC || "https://rpc.shadownet.teztnets.com";
@@ -41,13 +41,18 @@ const hex = (s) =>
 // links: [[label, url], ...]
 export async function mintProfile({ handle, name, bio, links }, onStatus) {
   const c = await Tezos.wallet.at(CONTRACT);
+  onStatus?.("Fetching your Noun…");
+  // inline the real on-chain Noun as a data URI; if noun.pics is
+  // unreachable, mint the https URL instead so the token still has art
+  const seed = seedFor(handle);
+  const art = await nounDataUri(seed).catch(() => nounUrl(seed));
   onStatus?.("Waiting for your wallet…");
   const op = await c.methodsObject.mint({
     handle,
     name: hex(name),
     bio: hex(bio),
     links: links.map(([l, u]) => ({ 0: hex(l), 1: hex(u) })),
-    art: hex(markDataUri(handle)),
+    art: hex(art),
   }).send();
   onStatus?.("Painting your path on-chain…");
   await op.confirmation(1);
